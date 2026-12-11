@@ -5,9 +5,9 @@
 #
 # This bundle ships THIRTEEN executables on one PATH directory, so a smoke that
 # only ran `pulumi` would leave twelve of them unproven. Two independent checks
-# below reach the language hosts: `pulumi about --json` makes the CLI discover
-# and *execute* `pulumi-language-yaml` to read its version over gRPC, and the
-# host binary is then invoked directly for its exit polarity.
+# below reach the language hosts: `pulumi-language-go` is invoked directly for
+# its exit polarity, and where `pulumi-language-yaml` is bundled (up to
+# v3.279.x) `pulumi about --json` makes the CLI discover and *execute* it.
 #
 # EVERYTHING HERE IS OFFLINE. Measured under `docker run --network none`:
 # `pulumi login --local` (file:// backend), `stack init`, `stack ls --json`,
@@ -23,6 +23,7 @@
 EXE = ".exe" if ocx.target_platform.os == ocx.os.Windows else ""
 PULUMI = "pulumi" + EXE
 LANG_YAML = "pulumi-language-yaml" + EXE
+LANG_GO = "pulumi-language-go" + EXE
 WATCH = "pulumi-watch" + EXE
 
 HOME_DIR = ocx.scratch_root + "/home"
@@ -83,26 +84,42 @@ expect.contains(r_ls.stdout, "\"resourceCount\": 0")
 r_missing = ocx.run(PULUMI, "stack", "select", "nosuchstack", env = ENV, cwd = "proj")
 expect.ne(r_missing.exit_code, 0)
 
-# ── A SECOND binary, reached through the CLI's own plugin machinery ──────────
-# `about --json` resolves the language host named by the project's `runtime:`
-# (yaml) and asks the binary for its version — the version string below comes
-# out of pulumi-language-yaml, not out of a filename. A bundle missing or
-# truncating that binary cannot produce this block.
-r_about = ocx.run(PULUMI, "about", "--json", env = ENV, cwd = "proj")
-expect.ok(r_about)
-expect.contains(r_about.stdout, "\"kind\": \"language\"")
-expect.contains(r_about.stdout, "\"name\": \"yaml\"")
+# A missing binary is an uncatchable spawn error, so anything upstream has
+# dropped from some versions is probed through the platform's PATH lookup first.
+def on_path(exe):
+    if ocx.target_platform.os == ocx.os.Windows:
+        return ocx.run("where", exe).exit_code == 0
+    return ocx.run("sh", "-c", "command -v " + exe).exit_code == 0
 
-# ── The same binary, invoked DIRECTLY off the composed PATH ─────────────────
 # Exit polarity rather than usage prose: a good flag exits 0, an unknown flag
-# exits non-zero. Proves the ELF loads and its own argument parser runs.
-def check_language_host():
-    r_ok = ocx.run(LANG_YAML, "--help", env = ENV)
+# exits non-zero. Proves the binary loads and its own argument parser runs.
+def check_flag_polarity(exe):
+    r_ok = ocx.run(exe, "--help", env = ENV)
     expect.eq(r_ok.exit_code, 0)
-    r_bad = ocx.run(LANG_YAML, "--ocx-no-such-flag", env = ENV)
+    r_bad = ocx.run(exe, "--ocx-no-such-flag", env = ENV)
     expect.ne(r_bad.exit_code, 0)
 
-check_language_host()
+# ── A SECOND binary, invoked DIRECTLY off the composed PATH ─────────────────
+# pulumi-language-go is in every archive of the mirrored range, so this check
+# is unconditional: a bundle that ships only `pulumi` goes red here.
+check_flag_polarity(LANG_GO)
+
+# ── The YAML host, reached through the CLI's own plugin machinery ───────────
+# Upstream stopped bundling pulumi-language-yaml in v3.280.0 (pulumi/pulumi
+# #26058: the CLI downloads it on demand), so from there `about` would reach
+# for the network. Where the binary IS bundled, `about --json` resolves the
+# host named by the project's `runtime:` and asks the binary for its version —
+# a bundle truncating it cannot produce this block.
+def check_yaml_host():
+    if not on_path(LANG_YAML):
+        return
+    r_about = ocx.run(PULUMI, "about", "--json", env = ENV, cwd = "proj")
+    expect.ok(r_about)
+    expect.contains(r_about.stdout, "\"kind\": \"language\"")
+    expect.contains(r_about.stdout, "\"name\": \"yaml\"")
+    check_flag_polarity(LANG_YAML)
+
+check_yaml_host()
 
 # ── pulumi-watch — the ONLY dynamically linked binary in the bundle ─────────
 # It is what forces the `+libc.glibc` platform keys, so the container legs must
@@ -110,19 +127,10 @@ check_language_host()
 # Upstream ships no `pulumi-watch.exe` for windows/arm64 (12 entries in that
 # zip, 13 everywhere else), so that one platform is skipped by construction.
 # Upstream DROPPED pulumi-watch from the archives in v3.273.0 (every platform),
-# so the check runs only when the binary is on PATH. A missing binary is an
-# uncatchable spawn error, hence the PATH probe through the platform's lookup.
-def has_watch():
-    if ocx.target_platform.os == ocx.os.Windows:
-        return ocx.run("where", WATCH).exit_code == 0
-    return ocx.run("sh", "-c", "command -v " + WATCH).exit_code == 0
-
+# so the check runs only when the binary is on PATH.
 def check_watch():
-    if not has_watch():
+    if not on_path(WATCH):
         return
-    r_ok = ocx.run(WATCH, "--help", env = ENV)
-    expect.eq(r_ok.exit_code, 0)
-    r_bad = ocx.run(WATCH, "--ocx-no-such-flag", env = ENV)
-    expect.ne(r_bad.exit_code, 0)
+    check_flag_polarity(WATCH)
 
 check_watch()

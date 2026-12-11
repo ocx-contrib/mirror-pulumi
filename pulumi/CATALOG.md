@@ -17,8 +17,9 @@ self-managed backend (a local directory, S3, Azure Blob, GCS).
 
 ## What's included
 
-This bundle is the full upstream CLI distribution — **thirteen executables**,
-all placed on `PATH` together, because the CLI launches the others as
+This bundle is the full upstream CLI distribution — every executable in the
+release archive (ten to thirteen, depending on the version), all placed on
+`PATH` together, because the CLI launches the others as
 subprocesses:
 
 - **pulumi** — the CLI. `pulumi up`, `preview`, `destroy`, `stack`, `config`,
@@ -26,17 +27,18 @@ subprocesses:
 - **pulumi-language-go**, **-nodejs**, **-python**, **-dotnet**, **-java**,
   **-yaml**, **-bun**, **-pcl** — the language hosts. `pulumi` starts the one
   named by your project's `runtime:` and runs your program through it. They are
-  not optional extras; a project cannot execute without its host.
+  not optional extras; a project cannot execute without its host. Upstream no
+  longer bundles **-java**, and from v3.280.0 no longer bundles **-yaml**: the
+  CLI downloads those hosts on demand at first use.
 - **pulumi-language-python-exec** — the Python launcher shim (a Python script).
 - **pulumi-resource-pulumi-nodejs**, **-python** — the dynamic-provider hosts
   used by resources whose implementation lives inside your own program.
 - **pulumi-watch** — the file-change watcher behind `pulumi watch`.
-  *(Not shipped by upstream for windows/arm64.)*
+  *(Dropped upstream in v3.273.0; never shipped for windows/arm64.)*
 
 **Runtimes are NOT bundled.** The language hosts are launchers: running a
 TypeScript program needs `node` on `PATH`, a Python program needs `python`, and
-so on. `runtime: yaml` needs nothing extra, which is why it is what this
-package's smoke test exercises. Resource providers (`@pulumi/aws`, …) are
+so on. `runtime: yaml` needs no toolchain, only its host. Resource providers (`@pulumi/aws`, …) are
 downloaded on demand into `PULUMI_HOME` at first use.
 
 ## Usage
